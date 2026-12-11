@@ -48,3 +48,10 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 ## License
 
 MIT
+
+## Connect
+
+- Instagram: [@iswiftcode](https://www.instagram.com/iswiftcode) — Swift & SwiftUI tips
+- LinkedIn: [Omid Zaheri](https://www.linkedin.com/in/omidzaheri/)
+- X: [@zaheri_omid](https://x.com/zaheri_omid)
+- Website: [omidzaheri.ir](https://omidzaheri.ir/)
