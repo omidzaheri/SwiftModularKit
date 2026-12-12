@@ -23,6 +23,23 @@ let config = try await cache.value(forKey: "config") {
 }
 ```
 
+### Debouncer / Throttler
+
+Actor-isolated timing helpers for search-as-you-type, scroll handlers, and
+anywhere rapid calls must not turn into rapid work. `Debouncer` waits for a
+quiet period and runs only the latest action; `Throttler` runs the first call
+immediately, coalesces calls inside the interval, and runs the latest one
+when the interval ends (leading/trailing behaviour is configurable).
+
+```swift
+let debouncer = Debouncer(interval: .milliseconds(300))
+await debouncer.schedule { await search(query) }   // only the last query runs
+await debouncer.flush()                            // or run it right now
+
+let throttler = Throttler(interval: .milliseconds(500))
+await throttler.schedule { await refresh() }       // at most twice a second
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -40,7 +57,7 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 ## Roadmap
 
 - [x] AsyncCache — TTL cache with cache-aside loading
-- [ ] Debouncer / throttler for search and text input
+- [x] Debouncer / throttler for search and text input
 - [ ] Retry policy with exponential backoff
 - [ ] Keychain wrapper with Codable support
 - [ ] SwiftUI loading-state components
