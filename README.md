@@ -40,6 +40,24 @@ let throttler = Throttler(interval: .milliseconds(500))
 await throttler.schedule { await refresh() }       // at most twice a second
 ```
 
+### Retry
+
+Exponential-backoff retries for network calls and other transient
+failures. Delays double after each failed attempt (capped, with jitter
+so clients don't retry in lockstep), `shouldRetry` decides per error
+whether another attempt makes sense, and cancellation is never retried.
+
+```swift
+let policy = RetryPolicy(maxAttempts: 4, initialDelay: .milliseconds(200))
+
+let data = try await Retry.run(
+    policy: policy,
+    shouldRetry: { ($0 as? URLError)?.code != .cancelled }
+) {
+    try await api.fetchData()
+}
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -58,7 +76,7 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 
 - [x] AsyncCache — TTL cache with cache-aside loading
 - [x] Debouncer / throttler for search and text input
-- [ ] Retry policy with exponential backoff
+- [x] Retry policy with exponential backoff
 - [ ] Keychain wrapper with Codable support
 - [ ] SwiftUI loading-state components
 
