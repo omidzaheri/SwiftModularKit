@@ -58,6 +58,55 @@ let data = try await Retry.run(
 }
 ```
 
+### Keychain
+
+A small, typed wrapper over the Keychain for secrets like auth tokens.
+Store `Data`, `String`, or any `Codable` value under a string key;
+reading a missing key returns `nil`, real failures throw a
+`KeychainError` that names the Security status. Accessibility is
+configurable per instance (default: `afterFirstUnlockThisDeviceOnly`,
+so tokens survive background refresh but never sync to another
+device), and the storage backend is injectable — tests use the
+in-memory backend and never touch the real keychain.
+
+```swift
+let keychain = Keychain(service: "com.example.app")
+
+try keychain.set(refreshToken, forKey: "refreshToken")
+let token = try keychain.string(forKey: "refreshToken")
+
+try keychain.set(session, forKey: "session")            // Codable
+let restored = try keychain.value(forKey: "session", as: Session.self)
+
+try keychain.removeValue(forKey: "refreshToken")       // on logout
+```
+
+### LoadingState
+
+One enum for everything a loading screen can be — `idle`, `loading`
+(carrying the previous value, so refresh keeps stale content on
+screen), `loaded`, or `failed` — instead of separate `isLoading` /
+`error` / `items` properties that can contradict each other.
+`LoadingStateView` renders each case, with a spinner and an
+error-with-retry screen by default; cancellation folds back to the
+previous value instead of flashing an error.
+
+```swift
+@State private var state: LoadingState<[Photo], Error> = .idle
+
+var body: some View {
+    LoadingStateView(state: state, retry: load) { photos in
+        List(photos) { PhotoRow(photo: $0) }
+    }
+    .task { await load() }
+}
+
+func load() async {
+    state = state.loadingKeepingPrevious()
+    state = await .load(previous: state.value) { try await api.photos() }
+}
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -77,8 +126,10 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] AsyncCache — TTL cache with cache-aside loading
 - [x] Debouncer / throttler for search and text input
 - [x] Retry policy with exponential backoff
-- [ ] Keychain wrapper with Codable support
-- [ ] SwiftUI loading-state components
+- [x] Keychain wrapper with Codable support
+- [x] SwiftUI loading-state components
+- [ ] Typed API client on top of Retry
+- [ ] Image downloader with AsyncCache backing
 
 ## License
 
