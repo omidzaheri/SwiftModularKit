@@ -107,6 +107,37 @@ func load() async {
 }
 ```
 
+### APIClient
+
+A typed API client built on `Retry`. Endpoints are values that carry
+their response type, so call sites have no URL strings and no manual
+decoding. Transient failures (429, 5xx, transport errors) retry with
+exponential backoff — but only for idempotent methods unless the
+endpoint opts in, so a `POST` is never silently sent twice. The
+transport is injectable for tests, the bearer token is read fresh on
+every attempt (pair it with `Keychain`), and every failure surfaces
+as one typed `APIError`.
+
+```swift
+struct User: Decodable, Sendable { let id: Int; let name: String }
+
+extension Endpoint where Response == User {
+    static func user(id: Int) -> Endpoint<User> {
+        Endpoint(path: "users/\(id)")
+    }
+}
+
+let client = APIClient(
+    baseURL: URL(string: "https://api.example.com/v1")!,
+    tokenProvider: { try? keychain.string(forKey: "accessToken") }
+)
+
+let user = try await client.send(.user(id: 42))
+let created = try await client.send(
+    Endpoint<User>.json(path: "users", body: CreateUser(name: "Grace"))
+)
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -128,7 +159,7 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Retry policy with exponential backoff
 - [x] Keychain wrapper with Codable support
 - [x] SwiftUI loading-state components
-- [ ] Typed API client on top of Retry
+- [x] Typed API client on top of Retry
 - [ ] Image downloader with AsyncCache backing
 
 ## License
