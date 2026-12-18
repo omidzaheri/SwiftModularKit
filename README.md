@@ -138,6 +138,57 @@ let created = try await client.send(
 )
 ```
 
+### ImageDownloader
+
+Image data with an `AsyncCache` in front of the network, built from
+the kit's own modules: `AsyncCache` holds the bytes with a TTL,
+`Retry` rides out transient failures (429, 5xx, transport errors),
+and the transport is the same injectable `APITransport` `APIClient`
+uses. Concurrent requests for the same URL coalesce into one
+download — ten cells showing the same avatar make one network call,
+not ten — failures are never cached, and a 2xx answer whose
+`Content-Type` is not an image (the classic HTML error page) is
+rejected instead of handed to `UIImage`.
+
+```swift
+let downloader = ImageDownloader()
+
+let data = try await downloader.data(for: avatarURL)
+image = UIImage(data: data)
+
+await downloader.prefetch(upcomingURLs)        // warm the cache early
+let cached = await downloader.cachedData(for: avatarURL)  // no network
+await downloader.removeCachedData(for: avatarURL)         // after a change
+```
+
+### Pagination
+
+Cursor-based pagination for list endpoints, without the pile of
+`isLoading` / `hasMore` / `currentPage` flags in the view. The fetch
+closure receives the cursor for the page to load (`nil` for the
+first) and returns the page plus the next cursor; the `Paginator`
+handles the rest. Concurrent `loadNext()` calls coalesce into one
+fetch, items are de-duplicated by `id` so overlapping pages never
+show a row twice, a failed fetch leaves items and cursor untouched
+so the next call retries the same page, and a backend that echoes
+the cursor it was given ends pagination instead of looping forever.
+`refresh()` restarts from the first page and discards any fetch
+still in flight from before it.
+
+```swift
+let paginator = Paginator<Post, String> { cursor in
+    let response = try await api.posts(after: cursor)
+    return Page(items: response.posts, nextCursor: response.nextCursor)
+}
+
+try await paginator.loadNext()              // first page
+if await paginator.shouldLoadMore(nearEnd: index) {
+    try await paginator.loadNext()          // next page, de-duplicated
+}
+try await paginator.refresh()               // pull-to-refresh
+let posts = await paginator.items
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -160,7 +211,10 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Keychain wrapper with Codable support
 - [x] SwiftUI loading-state components
 - [x] Typed API client on top of Retry
-- [ ] Image downloader with AsyncCache backing
+- [x] Image downloader with AsyncCache backing
+- [x] Pagination helper for list endpoints
+- [ ] Form validation rules
+- [ ] Structured logger with categories
 
 ## License
 
