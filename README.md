@@ -189,6 +189,59 @@ try await paginator.refresh()               // pull-to-refresh
 let posts = await paginator.items
 ```
 
+### FormValidation
+
+Form rules as values instead of `if` ladders in the view. A
+`Validator` is an ordered set of `ValidationRule`s — required,
+length, email, regex pattern, character classes, numeric ranges,
+equality for confirm-password, or any custom closure — and reports
+*every* failure at once, so a password field can say "too short"
+and "needs a number" in one pass. `FormField` wraps a value with
+its validator and the one UX rule every form needs: errors are
+known from the start (to enable the submit button) but only shown
+once the field is touched, then update live as the user types.
+
+```swift
+var email = FormField(
+    value: "",
+    validator: Validator(rules: [.required(), .email()])
+)
+var password = FormField(value: "", validator: .password())
+
+// In the view: caption under the field, submit enabled state
+Text(email.visibleError ?? "")
+Button("Create account") { submit() }
+    .disabled(!email.isValid || !password.isValid)
+
+// On blur, and for every field on submit:
+email.markTouched()
+```
+
+### StructuredLogger
+
+Structured logging with categories instead of scattered `print`s.
+One logger per feature area writes `LogRecord`s — timestamp, level,
+category, message, metadata, call site — to shared destinations
+(console by default, in-memory for tests and diagnostics screens,
+or your own `LogDestination`). Records below the minimum level are
+dropped before their message string is even built, child loggers
+namespace categories (`network` → `network.retry`), base metadata
+like a request ID attaches once and rides every line, and metadata
+values with sensitive-looking keys (`password`, `token`,
+`authorization`, …) are redacted before any destination sees them.
+
+```swift
+let log = StructuredLogger(category: "network", minimumLevel: .info)
+
+log.info("Loaded feed", metadata: ["count": "\(items.count)"])
+log.child(category: "retry").warning("Retrying", metadata: ["attempt": "2"])
+
+let scoped = log.withMetadata(["requestID": request.id])
+scoped.error("Request failed", metadata: ["status": "503"])
+// 2026-12-20T07:39:36Z ERROR [network] Request failed requestID=… status=503
+```
+
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -213,8 +266,11 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Typed API client on top of Retry
 - [x] Image downloader with AsyncCache backing
 - [x] Pagination helper for list endpoints
-- [ ] Form validation rules
-- [ ] Structured logger with categories
+- [x] Form validation rules
+- [x] Structured logger with categories
+- [ ] Feature flags with local overrides
+- [ ] Deep-link router
+- [ ] SwiftUI empty-state and toast components
 
 ## License
 
