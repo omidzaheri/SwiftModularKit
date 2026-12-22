@@ -242,6 +242,71 @@ scoped.error("Request failed", metadata: ["status": "503"])
 ```
 
 
+### FeatureFlags
+
+Feature flags with local overrides, remote values, and a
+deterministic percentage rollout — the kill switch and gradual
+ramp every AI feature needs before it meets real users. Evaluation
+order is override (debug menu / QA) → remote value (the kill
+switch, no release needed) → percentage rollout → shipped default.
+Rollout bucketing is a stable FNV-1a hash of flag + user ID, so the
+same user always lands on the same side and raising the percentage
+only ever adds users. Values are typed (`bool` / `int` / `double` /
+`string`), every evaluation reports *why* it decided that way, and
+overrides persist via `UserDefaults` or stay in memory for tests.
+
+```swift
+let flags = FeatureFlags(
+    defaults: ["ai_summary": .bool(false), "summary_limit": .int(20)],
+    overrideStore: UserDefaultsFlagOverrideStore()
+)
+flags.setRollout(percent: 10, forKey: "ai_summary")
+if flags.isEnabled("ai_summary", userID: user.id) { ... }
+
+// Something is wrong in production: kill it remotely, no release.
+flags.setRemoteValues(["ai_summary": .bool(false)])
+print(flags.evaluate("ai_summary", userID: user.id).reason) // .remote
+```
+
+
+### DeepLinkRouter
+
+Typed, allowlisted routing for URLs that arrive from outside the
+app — universal links, push notifications, widgets, QR codes, and
+the callback URLs AI agents and automation tools hand back. A deep
+link is untrusted input, so schemes and hosts outside the allowlists
+never route, percent-encoding is decoded before matching (no `%2F`
+smuggling a segment past a static check), and unknown URLs return
+`nil` instead of guessing. Patterns are static segments, `:name`
+parameters, and a trailing `*name` wildcard; when several patterns
+match, the most specific wins (static > parameter > wildcard)
+regardless of registration order. The same patterns serve both link
+shapes — `recipin://recipes/42` and
+`https://recipin.example.com/recipes/42` — and `url(for:...)`
+builds links back with per-segment encoding, so a parameter value
+can never change a link's structure.
+
+```swift
+let router = DeepLinkRouter(
+    allowedSchemes: ["https", "recipin"],
+    allowedHosts: ["recipin.example.com"]
+)
+router.register("recipes/:id")
+router.register("recipes/new")   // static beats :id
+router.register("search/*query")
+
+if let match = router.route(url), match.pattern == "recipes/:id" {
+    openRecipe(id: match.intParameter("id"))  // nil for "recipes/abc"
+}
+
+// Reverse: build a share / callback link from the same pattern.
+let shareURL = router.url(
+    for: "recipes/:id", parameters: ["id": "42"],
+    scheme: "https", host: "recipin.example.com"
+)
+```
+
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -268,9 +333,10 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Pagination helper for list endpoints
 - [x] Form validation rules
 - [x] Structured logger with categories
-- [ ] Feature flags with local overrides
-- [ ] Deep-link router
+- [x] Feature flags with local overrides, remote kill switch, and percentage rollout
+- [x] Deep-link router with scheme/host allowlists and typed parameters
 - [ ] SwiftUI empty-state and toast components
+- [ ] Server-sent-events streaming client for LLM token streams
 
 ## License
 
@@ -281,4 +347,6 @@ MIT
 - Instagram: [@iswiftcode](https://www.instagram.com/iswiftcode) — Swift & SwiftUI tips
 - LinkedIn: [Omid Zaheri](https://www.linkedin.com/in/omidzaheri/)
 - X: [@zaheri_omid](https://x.com/zaheri_omid)
+- TikTok: [@iswiftcode](https://www.tiktok.com/@iswiftcode)
+- YouTube: [@iswiftcode](https://www.youtube.com/@iswiftcode)
 - Website: [omidzaheri.ir](https://omidzaheri.ir/)
