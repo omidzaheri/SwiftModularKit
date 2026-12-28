@@ -307,6 +307,180 @@ let shareURL = router.url(
 ```
 
 
+### ServerSentEvents
+
+An incremental parser for `text/event-stream` — the wire format
+every LLM token stream speaks. Network chunks never align with
+event boundaries, so `SSEParser` accepts whatever arrives (mid-line,
+mid-CRLF, five events at once) and returns the events that
+completed. Comments/heartbeats are ignored, multi-line `data:`
+joins with `\n`, `id:` carries forward for `Last-Event-ID`
+reconnects, and an event with no data is never dispatched. For
+OpenAI-compatible chat streams, `chatTokenDelta` extracts
+`choices[0].delta.content` and `isDoneSentinel` catches the final
+`[DONE]` before it reaches your JSON decoder.
+
+```swift
+var parser = SSEParser()
+for try await chunk in responseBytes {
+    for event in parser.feed(chunk) {
+        if let token = event.chatTokenDelta { reply += token }
+        if event.isDoneSentinel { break }
+    }
+}
+```
+
+### SSEReconnect
+
+Token streams drop — proxies time out, phones switch networks,
+servers restart mid-reply. `SSEReconnectPlanner` is the pure,
+testable half of a reconnecting SSE client: feed it every event and
+every disconnect, and it decides whether to reconnect, how long to
+wait (exponential backoff with jitter, or the server's `retry:` hint
+clamped to a ceiling), and which headers to send so the stream
+resumes from `Last-Event-ID` instead of replaying. Fatal statuses
+(401/403/404, and 204 — the spec's "stop reconnecting" signal) give
+up immediately; 429 and 5xx retry. Your `URLSession` loop stays in
+your app; the policy is unit-tested here.
+
+```swift
+var planner = SSEReconnectPlanner()
+planner.observe(event)                       // tracks id + retry hint
+switch planner.planReconnect(after: .networkError) {
+case .reconnect(let delay, let headers):
+    try await Task.sleep(for: delay)
+    request.allHTTPHeaderFields = headers    // includes Last-Event-ID
+    // reconnect; planner.connectionEstablished() on HTTP 200
+case .giveUp:
+    break
+}
+```
+
+
+### ToolCallStream
+
+Agent apps live on tool calls, and tool calls stream in fragments:
+the first chunk carries the call `id` and function `name`, later
+chunks carry a few characters of the `arguments` JSON each, and
+parallel calls interleave by `index`. `ToolCallStreamAccumulator`
+rebuilds each call from those fragments and reports which calls an
+event touched, so the UI can show "calling `get_weather`…" before
+the stream ends. `argumentsState` classifies the partial JSON —
+`.incomplete` (keep waiting), `.valid` (safe to decode and run),
+`.invalid` (no suffix can repair it, fail fast instead of hanging)
+— and `decodeArguments(_:)` decodes into your `Decodable` type once
+the arguments are complete.
+
+```swift
+var accumulator = ToolCallStreamAccumulator()
+for event in parser.feed(chunk) {
+    for call in accumulator.ingest(event) where call.argumentsState == .valid {
+        run(call)   // name + complete arguments JSON
+    }
+}
+```
+
+### AgentRunTimeline
+
+The state behind an agent HUD, as a pure value type. Events go in —
+thinking started, tool call started, approval requested, step
+failed, run finished — and renderable steps come out: ordered rows
+with state (`running`, `waitingApproval`, `succeeded`, `failed`,
+`cancelled`), per-step durations, overall `progress`, the
+`activeStep`, and `stepsNeedingAttention` for the "approve from
+your phone" moment. The awkward cases are handled here, not in
+your view: duplicate starts from a reconnected stream are ignored,
+terminal steps are immutable, finishing or cancelling a run settles
+every step still in flight so nothing spins forever, and events
+after the run ends cannot resurrect it. The clock is injected per
+event, so tests and trace replays are deterministic, and the whole
+timeline is `Codable` for exporting a run to tracing/eval tools.
+Pair it with `ToolCallStreamAccumulator`: arguments `.valid` →
+`.toolCallStarted`, tool returns → `.stepSucceeded`.
+
+```swift
+var timeline = AgentRunTimeline()
+timeline.apply(.thinkingStarted(id: "think", title: "Planning"))
+timeline.apply(.toolCallStarted(id: "call_1", name: "get_weather",
+                                title: "Checking weather"))
+timeline.apply(.approvalRequested(id: "appr", title: "Send the email?"))
+
+timeline.needsAttention        // true — badge the app icon
+timeline.progress              // 0.33
+timeline.apply(.approvalResolved(id: "appr", approved: true))
+timeline.apply(.runFinished)
+timeline.slowestStep?.title    // where the time actually went
+```
+
+
+### LLMUsageTracker
+
+LLM cost accounting on-device, before the invoice arrives. Feed it
+the usage object from every response — input, output, and cached
+input tokens (priced at the provider's discounted rate, since cached
+tokens are a subset of input) — and it keeps per-model totals, a
+running bill against an optional budget, and one-shot alerts at the
+budget fractions you choose (50%, 80%, 100% by default; each fires
+once per period, never repeatedly). A model with no pricing entry
+still counts its tokens, but its cost stays `nil` and is reported in
+`unpricedCallCount` instead of silently costing zero. Malformed
+usage (negative counts, cached > input) clamps instead of producing
+a negative bill, `projectedMonthlyCost` refuses to forecast from
+less than a day of history, and the whole tracker is `Codable` so
+you can persist it wherever you like. Gateways do this server-side;
+apps that call providers directly — or let users bring their own
+key — need the same accounting in the app.
+
+```swift
+var tracker = LLMUsageTracker(
+    pricing: ["big-model": ModelPricing(inputPerMillion: 3,
+                                        outputPerMillion: 15,
+                                        cachedInputPerMillion: 0.3)],
+    budget: 10   // USD for the period
+)
+
+let result = tracker.record(
+    model: "big-model",
+    usage: TokenUsage(inputTokens: 12_400, outputTokens: 860,
+                      cachedInputTokens: 9_000)
+)
+result.crossedThresholds   // [0.8] the first time you pass 80%
+tracker.summariesByModel   // where the money went, priciest first
+tracker.budgetRemaining    // stop, warn, or downgrade the model
+```
+
+
+### AgentMemory
+
+Durable, searchable memory for an on-device agent. Agent tooling
+keeps session history server-side; an app running its agent locally
+needs the same recall without a round trip — or a database.
+`AgentMemory` is a pure, `Codable` value type: facts go in with
+tags and an importance score, `recall` ranks them by token overlap
+× importance × recency decay (with a floor, so a critical old fact
+still outranks fresh trivia) and reports *why* each memory ranked.
+Remembering the same fact merges instead of duplicating, entries
+can expire (`ttl` — one-time codes should not live forever),
+capacity eviction drops old unimportant never-recalled entries
+first, and `forget(tag:)` makes "forget my health data" one call.
+`contextBlock` renders the winners as a prompt-ready bullet list
+capped by characters, whole bullets only, so memory can never blow
+the context window.
+
+```swift
+var memory = AgentMemory(capacity: 500)
+memory.remember("User prefers SwiftUI over UIKit",
+                tags: ["swift"], importance: 0.8)
+memory.remember("One-time code is 1234", ttl: 300)  // expires
+
+let block = memory.contextBlock(for: "build the settings screen in SwiftUI")
+// Relevant memories:
+// - User prefers SwiftUI over UIKit
+
+memory.forget(tag: "health")   // one call, gone
+```
+
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -336,7 +510,13 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Feature flags with local overrides, remote kill switch, and percentage rollout
 - [x] Deep-link router with scheme/host allowlists and typed parameters
 - [ ] SwiftUI empty-state and toast components
-- [ ] Server-sent-events streaming client for LLM token streams
+- [x] Server-sent-events parser for LLM token streams
+- [x] Reconnecting SSE planner with `Last-Event-ID` resume and backoff
+- [x] LLM tool-call stream accumulator (partial JSON arguments)
+- [x] Agent run timeline (tool-call states, approvals, durations)
+- [x] LLM usage/cost tracker (tokens per model, cached-input pricing, budget alerts)
+- [x] Agent memory (searchable on-device recall, importance + recency ranking, TTL, forget-by-tag)
+- [ ] Structured-output validator (schema-checked JSON from streams)
 
 ## License
 
