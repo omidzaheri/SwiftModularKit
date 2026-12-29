@@ -481,6 +481,40 @@ memory.forget(tag: "health")   // one call, gone
 ```
 
 
+### StructuredOutputValidator
+
+Schema-checks what an LLM actually returned, on-device, before it
+reaches your models. Models wrap JSON in ```` ```json ```` fences and
+prose, send `"42"` where a number belongs, invent fields, and drop
+required ones — `StructuredOutputValidator` extracts the JSON,
+parses it strictly (booleans are never numbers, unlike
+`JSONSerialization`'s `NSNumber` bridging), and reports *every*
+schema violation with a JSONPath-style location (`$.tags[1]`), so
+one repair prompt can fix them all. Schemas are plain Swift values:
+objects with required/additional-property rules, string length and
+pattern, numeric ranges, integers, arrays, string enums, and
+nullable fields.
+
+```swift
+let validator = StructuredOutputValidator(schema: .object(
+    properties: [
+        "title": .string(minLength: 1, maxLength: 80),
+        "servings": .integer(minimum: 1, maximum: 24),
+        "difficulty": .oneOf(["easy", "medium", "hard"]),
+        "tags": .array(items: .string(), maxCount: 5),
+    ],
+    required: ["title", "servings", "difficulty"],
+    additionalProperties: false
+))
+
+let result = validator.validate(reply: modelReply)  // fences/prose OK
+if result.isValid {
+    let title = result.value?["title"]?.stringValue
+} else {
+    // Send result.repairPrompt back: "- $.servings: value 99.0 exceeds…"
+}
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -516,7 +550,7 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Agent run timeline (tool-call states, approvals, durations)
 - [x] LLM usage/cost tracker (tokens per model, cached-input pricing, budget alerts)
 - [x] Agent memory (searchable on-device recall, importance + recency ranking, TTL, forget-by-tag)
-- [ ] Structured-output validator (schema-checked JSON from streams)
+- [x] Structured-output validator (schema-checked JSON from model replies, fence/prose extraction, repair-prompt issues)
 
 ## License
 
