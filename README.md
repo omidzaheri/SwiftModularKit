@@ -515,6 +515,36 @@ if result.isValid {
 }
 ```
 
+### DocumentRetriever (on-device RAG)
+
+Chunking, vector search, and citation-ready context assembly for
+answering questions over the user's own documents — no server, no
+database, no dependency. `TextChunker` splits documents at
+paragraph/sentence boundaries with overlap, so a fact straddling a
+boundary stays whole in at least one chunk. `VectorIndex` is a
+pure `Codable` value type: bring embedding vectors from Core ML, a
+local model, or an API, and ranking stays on-device — cosine top-k
+with a relevance floor, plus MMR re-ranking (`searchDiverse`) so
+the prompt gets diverse evidence instead of five near-duplicates
+of the same paragraph. `contextBlock` renders hits as numbered
+citations capped by characters, whole chunks only, and maps each
+number back to its chunk for a sources UI.
+
+```swift
+let chunker = TextChunker(maxCharacters: 1_200, overlapCharacters: 200)
+var index = VectorIndex(dimension: 384)
+
+for chunk in chunker.chunks(documentID: "notes.md", text: documentText) {
+    try index.upsert(EmbeddedChunk(chunk: chunk,
+                                   vector: try await embed(chunk.text)))
+}
+
+let hits = try index.searchDiverse(query: try await embed(question),
+                                   topK: 5, minimumScore: 0.35)
+let (evidence, citations) = index.contextBlock(hits: hits)
+// [1] (notes.md) …   →  citations[1] == "notes.md#3"
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -551,6 +581,7 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] LLM usage/cost tracker (tokens per model, cached-input pricing, budget alerts)
 - [x] Agent memory (searchable on-device recall, importance + recency ranking, TTL, forget-by-tag)
 - [x] Structured-output validator (schema-checked JSON from model replies, fence/prose extraction, repair-prompt issues)
+- [x] On-device RAG retriever (boundary-aware chunking with overlap, cosine vector index, MMR diversity, numbered citations)
 
 ## License
 
