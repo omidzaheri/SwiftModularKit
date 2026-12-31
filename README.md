@@ -545,6 +545,31 @@ let (evidence, citations) = index.contextBlock(hits: hits)
 // [1] (notes.md) …   →  citations[1] == "notes.md#3"
 ```
 
+### AgentSkills
+
+Reusable instruction packs for an on-device agent — the `SKILL.md`
+idea behind the agent-skills wave, in Swift. A skill is two-tier:
+`name` + `description` form the cheap catalog a model can always
+see (`catalogBlock`), the full body loads only when `select` picks
+the skill for a request. Selection is explainable — a trigger
+phrase found verbatim beats word overlap with the description,
+ties break by name so prompt caching stays stable — and respects
+a character budget by skipping whole skills, never half-loading
+one. `AgentSkill.parse` reads `SKILL.md`-shaped files (frontmatter
+`name`/`description`/`triggers`/`allowed-tools`, then the markdown
+body; unknown keys ignored, broken files refused at import), and
+the registry is a pure `Codable` value type.
+
+```swift
+var registry = SkillRegistry()
+try registry.register(try AgentSkill.parse(markdown: skillFileText))
+
+systemPrompt += registry.catalogBlock()          // cheap: names + one-liners
+let block = registry.promptBlock(for: userRequest,
+                                 maxSkills: 3, maxCharacters: 6_000)
+// "## Skill: code-review\n…" — only the skills this request needs
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -582,6 +607,7 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Agent memory (searchable on-device recall, importance + recency ranking, TTL, forget-by-tag)
 - [x] Structured-output validator (schema-checked JSON from model replies, fence/prose extraction, repair-prompt issues)
 - [x] On-device RAG retriever (boundary-aware chunking with overlap, cosine vector index, MMR diversity, numbered citations)
+- [x] Agent skills registry (`SKILL.md` parsing, cheap catalog tier, trigger/word-overlap selection within a character budget)
 
 ## License
 
