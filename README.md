@@ -570,6 +570,39 @@ let block = registry.promptBlock(for: userRequest,
 // "## Skill: code-review\n…" — only the skills this request needs
 ```
 
+### PromptGuard
+
+Redacts secrets and PII from text on-device, before it reaches an
+LLM provider, an analytics pipeline, or a log file. Users paste
+API keys, JWTs, card numbers and private keys into AI chats;
+`PromptGuard` catches the shapes credentials actually take —
+provider key prefixes (`sk-…`, `ghp_…`, `AKIA…`, `AIza…`,
+`xoxb-…`), `Bearer …` tokens, JWTs, PEM private-key blocks,
+`password = …` assignments (label kept, value dropped), passwords
+embedded in URLs — plus emails and card numbers that pass the
+Luhn checksum, so order numbers and dates are not redacted by
+mistake. Overlapping matches resolve to one finding (a JWT inside
+`Bearer …` counts once), findings carry character offsets and
+rule ids but never the secret itself, so they are safe to log,
+and custom rules are plain regex values — a broken pattern is
+skipped, not a crash. Pattern-based defence in depth, not a
+guarantee; pair it with `StructuredLogger` for values you already
+know are sensitive.
+
+```swift
+let guardrail = PromptGuard()
+let result = guardrail.redact(userMessage)
+sendToModel(result.text)               // secrets already gone
+if !result.isClean {
+    showBanner("Removed \(result.findings.count) sensitive item(s).")
+    // result.countsByRule == ["api-key": 1, "email": 2]
+}
+
+// Or keep the last four so the user recognises the card:
+PromptGuard(replacement: .maskedKeepingLast4)
+    .redact("card 4242-4242-4242-4242").text   // "card ••••4242"
+```
+
 ## Requirements
 
 - iOS 16+ / macOS 13+
@@ -608,6 +641,7 @@ Add the package in Xcode via **File → Add Package Dependencies**, or in
 - [x] Structured-output validator (schema-checked JSON from model replies, fence/prose extraction, repair-prompt issues)
 - [x] On-device RAG retriever (boundary-aware chunking with overlap, cosine vector index, MMR diversity, numbered citations)
 - [x] Agent skills registry (`SKILL.md` parsing, cheap catalog tier, trigger/word-overlap selection within a character budget)
+- [x] Prompt guardrail (on-device secret/PII redaction before text reaches an LLM: provider keys, JWTs, PEM blocks, Luhn-checked cards, custom rules)
 
 ## License
 
